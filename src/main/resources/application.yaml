@@ -65,6 +65,8 @@ app:
     jwt-issuer: ${JWT_ISSUER:supermarket-erp}
     jwt-audience: ${JWT_AUDIENCE:supermarket-web}
     jwt-expiration-seconds: ${JWT_EXPIRATION_SECONDS:900}
+    # How long a login lasts: the browser renews the short-lived access token with a rotating refresh token.
+    jwt-refresh-expiration-seconds: ${JWT_REFRESH_EXPIRATION_SECONDS:604800}
     login-rate-limit:
       # Per-instance login throttling. Use a shared edge limiter as well when
       # running more than one backend instance.

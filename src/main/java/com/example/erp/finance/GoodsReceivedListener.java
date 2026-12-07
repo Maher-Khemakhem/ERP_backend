@@ -14,9 +14,11 @@ class GoodsReceivedListener {
 
     @ApplicationModuleListener
     void on(GoodsReceived event) {
-        Money total = event.lines().stream()
-                .map(line -> line.unitCost().multiply(line.quantity().value()))
-                .reduce(Money.zero(), Money::add);
+        // Rounded once, on the order total: the same amount PurchaseOrderLookup reports, so the supplier invoice
+        // clears "goods received not invoiced" exactly.
+        Money total = Money.of(event.lines().stream()
+                .map(line -> line.unitCost().amount().multiply(line.quantity().value()))
+                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add));
         if (total.isZero()) return;
         financeService.postIfAbsent("goods-received:" + event.purchaseOrderId(),
                 "Goods received for purchase order " + event.purchaseOrderId(), event.purchaseOrderId(), List.of(

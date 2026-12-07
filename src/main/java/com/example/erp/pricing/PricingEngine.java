@@ -70,6 +70,38 @@ public class PricingEngine {
                 .map(price -> calculateUnitPrice(productId, unitType));
     }
 
+    /**
+     * The current unit price with the promotion behind it, so the online store can show the regular price struck
+     * through. Empty when the product has no price. Without an active promotion {@code price} equals
+     * {@code regularPrice}, {@code discountPercent} is 0 and {@code promotionEndsAt} is null.
+     */
+    public Optional<UnitPriceQuote> findUnitPriceQuote(UUID productId, Quantity.UnitType unitType) {
+        return priceRepository.findByProductId(productId).map(stored -> {
+            Quantity one = unitType == Quantity.UnitType.EACH
+                    ? Quantity.each(1)
+                    : new Quantity(java.math.BigDecimal.ONE, Quantity.UnitType.WEIGHT);
+            Money regular = strategyFor(unitType).calculateLinePrice(one, stored.unitPrice());
+            Optional<Promotion> promotion = activePromotion(productId);
+            Money price = promotion.map(promo -> promo.applyTo(regular)).orElse(regular);
+            return promotion.isPresent() && regular.isGreaterThan(price)
+                    ? new UnitPriceQuote(price, regular, promotion.get().getDiscountPercent(),
+                            promotion.get().getValidUntil())
+                    : new UnitPriceQuote(price, regular, java.math.BigDecimal.ZERO, null);
+        });
+    }
+
+    /** A product's current net unit price; {@code price} is what the customer pays. */
+    public record UnitPriceQuote(Money price, Money regularPrice, java.math.BigDecimal discountPercent,
+                                 Instant promotionEndsAt) {
+    }
+
+    private Optional<Promotion> activePromotion(UUID productId) {
+        Instant now = Instant.now();
+        return promotionRepository.findByProductId(productId).stream()
+                .filter(promo -> promo.appliesTo(productId, now))
+                .findFirst();
+    }
+
     private PricingStrategy strategyFor(Quantity.UnitType unitType) {
         return strategies.stream()
                 .filter(s -> s.supports(unitType))
@@ -79,11 +111,6 @@ public class PricingEngine {
     }
 
     private Money applyActivePromotion(UUID productId, Money price) {
-        Instant now = Instant.now();
-        return promotionRepository.findByProductId(productId).stream()
-                .filter(promo -> promo.appliesTo(productId, now))
-                .findFirst()
-                .map(promo -> promo.applyTo(price))
-                .orElse(price);
+        return activePromotion(productId).map(promo -> promo.applyTo(price)).orElse(price);
     }
 }

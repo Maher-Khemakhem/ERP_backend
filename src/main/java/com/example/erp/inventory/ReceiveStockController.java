@@ -32,10 +32,8 @@ class ReceiveStockController {
 
     @PostMapping("/receive-stock")
     public ResponseEntity<Map<String, String>> receiveStock(@Valid @RequestBody ReceiveStockRequest request) {
-        Quantity.UnitType unitType = Quantity.UnitType.valueOf(request.unitType());
-        Quantity quantity = unitType == Quantity.UnitType.EACH
-                ? Quantity.each(request.quantityValue().intValueExact())
-                : new Quantity(request.quantityValue(), unitType);
+        // Weights are kept to the gram: finer values are refused instead of rounded (0.0004 kg would be an empty lot).
+        Quantity quantity = Quantity.exact(request.quantityValue(), request.unitType());
         LocalDate receivedDate = request.receivedDate() == null ? LocalDate.now() : request.receivedDate();
         inventoryService.receiveStock(request.productId(), quantity, request.lotNumber(), request.expiryDate(),
                 receivedDate, request.supplierReference(),

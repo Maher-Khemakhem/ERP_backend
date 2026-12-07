@@ -1,5 +1,6 @@
 package com.example.erp.ecommerce;
 
+import com.example.erp.ecommerce.order.OnlineOrder;
 import com.example.erp.shared.DomainEvent;
 import com.example.erp.shared.Money;
 import com.example.erp.shared.Quantity;
@@ -26,7 +27,7 @@ public record OnlineOrderConfirmed(
                        Money unitPrice, Money lineTotal, Money vatAmount) {
     }
 
-    static OnlineOrderConfirmed of(OnlineOrder order, String paymentMethod, Money costOfGoodsSold) {
+    public static OnlineOrderConfirmed of(OnlineOrder order, String paymentMethod, Money costOfGoodsSold) {
         return new OnlineOrderConfirmed(
                 UUID.randomUUID(),
                 Instant.now(),

@@ -91,12 +91,15 @@ class SecurityConfig {
                                 org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/setup-status").permitAll()
-                        .requestMatchers("/api/store/auth/login", "/api/store/auth/register").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/setup-status",
+                                "/api/auth/refresh", "/api/auth/logout").permitAll()
+                        .requestMatchers("/api/store/auth/login", "/api/store/auth/register",
+                                "/api/store/auth/refresh", "/api/store/auth/logout").permitAll()
                         .requestMatchers("/api/store/products", "/api/store/products/**").permitAll()
                         .requestMatchers("/api/online-orders", "/api/online-orders/**")
                         .hasAnyRole("ADMIN", "MANAGER", "CASHIER")
                         .requestMatchers("/uploads/products/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/health/live", "/health/ready").permitAll()
                         // The pairing token is the authentication mechanism for the phone scanner.
                         .requestMatchers("/api/pos/scanner-sessions/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/store/stripe/webhook").permitAll()
@@ -112,6 +115,8 @@ class SecurityConfig {
                                 "/api/procurement/alerts",
                                 "/api/procurement/suppliers/**")
                         .hasAnyRole("ADMIN", "MANAGER", "CASHIER", "INVENTORY_MANAGER", "ACCOUNTANT")
+                        .requestMatchers(HttpMethod.GET, "/api/procurement/orders", "/api/procurement/orders/**")
+                        .hasAnyRole("ADMIN", "MANAGER", "INVENTORY_MANAGER", "ACCOUNTANT")
                         .requestMatchers("/api/inventory/**")
                         .hasAnyRole("ADMIN", "MANAGER", "INVENTORY_MANAGER")
                         .requestMatchers("/api/pricing/**")
@@ -120,6 +125,9 @@ class SecurityConfig {
                         .hasAnyRole("ADMIN", "MANAGER", "CASHIER")
                         .requestMatchers("/api/procurement/**")
                         .hasAnyRole("ADMIN", "MANAGER", "INVENTORY_MANAGER")
+                        // Inventory managers see where their purchase orders stand in Finance (to invoice, paid...).
+                        .requestMatchers(HttpMethod.GET, "/api/finance/purchase-order-billing")
+                        .hasAnyRole("ADMIN", "MANAGER", "ACCOUNTANT", "INVENTORY_MANAGER")
                         .requestMatchers("/api/finance/**")
                         .hasAnyRole("ADMIN", "MANAGER", "ACCOUNTANT")
                         .requestMatchers("/api/store/**")

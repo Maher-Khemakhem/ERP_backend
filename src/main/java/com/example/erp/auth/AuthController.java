@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -63,7 +64,16 @@ public class AuthController {
         }
     }
 
-    public record AuthResponse(String token, UserView user) {
+    /**
+     * @param token            short-lived JWT access token, sent as the bearer token
+     * @param expiresIn        seconds until {@code token} expires
+     * @param refreshToken     opaque single-use token for POST /api/auth/refresh; each use returns a new one
+     * @param refreshExpiresIn seconds until {@code refreshToken} expires
+     */
+    public record AuthResponse(String token, UserView user, long expiresIn, String refreshToken, long refreshExpiresIn) {
+    }
+
+    public record RefreshRequest(String refreshToken) {
     }
 
     @GetMapping("/setup-status")
@@ -80,6 +90,19 @@ public class AuthController {
     public AuthResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
         loginRateLimiter.check(clientIp(httpRequest), request.username());
         return authService.login(request.username(), request.password());
+    }
+
+    /** Exchanges a refresh token for a new access token. The refresh token is rotated: use the returned one next. */
+    @PostMapping("/refresh")
+    public AuthResponse refresh(@RequestBody RefreshRequest request) {
+        return authService.refresh(request.refreshToken());
+    }
+
+    /** Revokes the refresh token (and the rest of its login). Always succeeds so it is safe to call twice. */
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(@RequestBody RefreshRequest request) {
+        authService.logout(request.refreshToken());
+        return ResponseEntity.noContent().build();
     }
 
     private static String clientIp(HttpServletRequest request) {

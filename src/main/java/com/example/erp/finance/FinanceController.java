@@ -73,8 +73,31 @@ class FinanceController {
         return ResponseEntity.ok(journalRepository.findAllByOrderByPostedAtDesc().stream().map(JournalView::from).toList());
     }
 
+    /**
+     * Revenue, VAT, cost of goods and the other results of a period. {@code purchasePriceVariance} is negative when
+     * suppliers invoiced more than the value received; {@code purchaseExpenses} are invoices for things not stocked.
+     */
     public record ProfitAndLossView(String from, String to, String revenue, String outputVat,
-                                   String costOfGoodsSold, String cashVariance, String grossProfit, String netProfit) {
+                                   String costOfGoodsSold, String cashVariance, String purchasePriceVariance,
+                                   String purchaseExpenses, String grossProfit, String netProfit) {
+    }
+
+    /** Where a purchase order stands in Finance: its invoice, the invoice status and what is still owed. */
+    public record OrderBillingView(UUID purchaseOrderId, UUID invoiceId, String invoiceNumber, String status,
+                                   String total, String outstanding) {
+    }
+
+    /**
+     * Where each purchase order stands in Finance (to invoice, invoiced, paid). Inventory managers may read it so the
+     * Procurement screen can show it (see SecurityConfig); the rest of the books stay limited to admins, managers and
+     * accountants.
+     */
+    @GetMapping("/purchase-order-billing")
+    public ResponseEntity<List<OrderBillingView>> purchaseOrderBilling() {
+        return ResponseEntity.ok(financeService.orderInvoices().stream()
+                .map(i -> new OrderBillingView(i.getPurchaseOrderId(), i.getId(), i.getInvoiceNumber(),
+                        i.getStatus().name(), i.getTotal().toString(), i.outstanding().toString()))
+                .toList());
     }
 
     @GetMapping("/reports/profit-and-loss")
@@ -89,18 +112,23 @@ class FinanceController {
         Money vat = Money.zero();
         Money cogs = Money.zero();
         Money cashVariance = Money.zero();
+        Money priceVariance = Money.zero(); // negative: paid more than the received value
+        Money purchaseExpenses = Money.zero();
         for (JournalEntry entry : journalRepository.findByPostedAtBetweenOrderByPostedAtAsc(fromInstant, toInstant)) {
             for (JournalLine line : entry.getLines()) {
                 if (line.getAccountCode() == AccountCode.SALES_REVENUE) revenue = revenue.add(line.getCredit()).subtract(line.getDebit());
                 if (line.getAccountCode() == AccountCode.OUTPUT_VAT) vat = vat.add(line.getCredit()).subtract(line.getDebit());
                 if (line.getAccountCode() == AccountCode.COST_OF_GOODS_SOLD) cogs = cogs.add(line.getDebit()).subtract(line.getCredit());
                 if (line.getAccountCode() == AccountCode.CASH_VARIANCE) cashVariance = cashVariance.add(line.getCredit()).subtract(line.getDebit());
+                if (line.getAccountCode() == AccountCode.PURCHASE_PRICE_VARIANCE) priceVariance = priceVariance.add(line.getCredit()).subtract(line.getDebit());
+                if (line.getAccountCode() == AccountCode.PURCHASE_EXPENSES) purchaseExpenses = purchaseExpenses.add(line.getDebit()).subtract(line.getCredit());
             }
         }
         Money grossProfit = revenue.subtract(cogs);
-        Money netProfit = grossProfit.add(cashVariance);
+        Money netProfit = grossProfit.add(cashVariance).add(priceVariance).subtract(purchaseExpenses);
         return ResponseEntity.ok(new ProfitAndLossView(start.toString(), end.toString(), revenue.toString(), vat.toString(),
-                cogs.toString(), cashVariance.toString(), grossProfit.toString(), netProfit.toString()));
+                cogs.toString(), cashVariance.toString(), priceVariance.toString(), purchaseExpenses.toString(),
+                grossProfit.toString(), netProfit.toString()));
     }
 
     public record CreateInvoiceRequest(

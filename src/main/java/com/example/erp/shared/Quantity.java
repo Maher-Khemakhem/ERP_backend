@@ -41,6 +41,22 @@ public record Quantity(BigDecimal value, UnitType unitType) {
         }
     }
 
+    /**
+     * A received quantity, refused instead of rounded when it is finer than the unit allows: EACH must be a whole
+     * number and WEIGHT is kept to the gram (0.0004 kg would otherwise become an empty lot).
+     */
+    public static Quantity exact(BigDecimal value, String unitTypeName) {
+        Objects.requireNonNull(value, "value must not be null");
+        UnitType type = UnitType.valueOf(unitTypeName == null ? "" : unitTypeName.trim().toUpperCase());
+        if (type == UnitType.EACH && value.stripTrailingZeros().scale() > 0) {
+            throw new IllegalArgumentException("EACH quantities must be whole numbers.");
+        }
+        if (type == UnitType.WEIGHT && value.stripTrailingZeros().scale() > WEIGHT_SCALE) {
+            throw new IllegalArgumentException("WEIGHT quantities support at most three decimal places.");
+        }
+        return new Quantity(value, type);
+    }
+
     public static Quantity each(int count) {
         return new Quantity(BigDecimal.valueOf(count), UnitType.EACH);
     }

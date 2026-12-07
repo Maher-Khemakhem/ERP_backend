@@ -18,8 +18,15 @@ class LowStockThresholdReachedListener {
         this.alertRepository = alertRepository;
     }
 
+    /**
+     * At most one open alert per product (the database enforces it too): while one is waiting to be acknowledged,
+     * further low-stock events for that product add nothing.
+     */
     @ApplicationModuleListener
     void on(LowStockThresholdReached event) {
+        if (alertRepository.existsByProductIdAndAcknowledgedFalse(event.productId())) {
+            return;
+        }
         alertRepository.save(LowStockAlert.raise(event.productId()));
     }
 }

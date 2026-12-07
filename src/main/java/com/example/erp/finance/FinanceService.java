@@ -1,5 +1,6 @@
 package com.example.erp.finance;
 
+import com.example.erp.procurement.PurchaseOrderLookup;
 import com.example.erp.shared.Money;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,12 +16,14 @@ class FinanceService {
     private final JournalEntryRepository journalRepository;
     private final SupplierInvoiceRepository invoiceRepository;
     private final SupplierPaymentRepository paymentRepository;
+    private final PurchaseOrderLookup procurement;
 
     FinanceService(JournalEntryRepository journalRepository, SupplierInvoiceRepository invoiceRepository,
-                   SupplierPaymentRepository paymentRepository) {
+                   SupplierPaymentRepository paymentRepository, PurchaseOrderLookup procurement) {
         this.journalRepository = journalRepository;
         this.invoiceRepository = invoiceRepository;
         this.paymentRepository = paymentRepository;
+        this.procurement = procurement;
     }
 
     @Transactional
@@ -45,27 +48,54 @@ class FinanceService {
         postIfAbsent(eventKey, description, referenceId, lines);
     }
 
+    /**
+     * Records a supplier invoice. The supplier must exist; a linked purchase order must belong to that supplier, have
+     * been received and not be invoiced yet (one invoice per receipt; the database enforces it too).
+     */
     @Transactional
     SupplierInvoice createInvoice(UUID supplierId, UUID purchaseOrderId, String invoiceNumber,
                                   Money subtotal, BigDecimal vatRate, LocalDate issueDate, LocalDate dueDate) {
         if (vatRate.signum() < 0 || vatRate.compareTo(BigDecimal.valueOf(100)) > 0) {
             throw new IllegalArgumentException("VAT rate must be between 0 and 100");
         }
-        if (invoiceRepository.existsByInvoiceNumber(invoiceNumber)) {
+        if (!subtotal.isGreaterThan(Money.zero())) {
+            throw new IllegalArgumentException("Invoice subtotal must be positive");
+        }
+        if (!procurement.supplierExists(supplierId)) {
+            throw new IllegalArgumentException("Supplier not found: " + supplierId);
+        }
+        Money receivedValue = null;
+        if (purchaseOrderId != null) {
+            PurchaseOrderLookup.PurchaseOrderInfo order = procurement.findOrder(purchaseOrderId)
+                    .orElseThrow(() -> new IllegalArgumentException("Purchase order not found: " + purchaseOrderId));
+            if (!order.supplierId().equals(supplierId)) {
+                throw new IllegalArgumentException("The purchase order belongs to another supplier.");
+            }
+            if (!order.isReceived()) {
+                throw new IllegalStateException("Only a received purchase order can be invoiced.");
+            }
+            if (invoiceRepository.existsByPurchaseOrderIdAndStatusNot(purchaseOrderId, SupplierInvoice.InvoiceStatus.CANCELLED)) {
+                throw new IllegalStateException("This purchase order has already been invoiced.");
+            }
+            receivedValue = order.receivedValue();
+        }
+        if (invoiceRepository.existsByInvoiceNumber(invoiceNumber.trim())) {
             throw new IllegalArgumentException("Invoice number already exists: " + invoiceNumber);
         }
         Money tax = subtotal.multiply(vatRate.divide(BigDecimal.valueOf(100), 8, java.math.RoundingMode.HALF_UP));
         Money total = subtotal.add(tax);
         SupplierInvoice invoice = SupplierInvoice.create(supplierId, purchaseOrderId, invoiceNumber,
                 subtotal, tax, total, issueDate, dueDate);
-        invoiceRepository.save(invoice);
-        List<JournalLine> lines = new ArrayList<>();
-        lines.add(JournalLine.debit(AccountCode.GOODS_RECEIVED_NOT_INVOICED, subtotal, "Invoice net amount"));
-        if (!tax.isZero()) lines.add(JournalLine.debit(AccountCode.INPUT_VAT, tax, "Input VAT"));
-        lines.add(JournalLine.credit(AccountCode.ACCOUNTS_PAYABLE, total, "Supplier payable"));
-        postIfAbsent("supplier-invoice:" + invoice.getId(), "Supplier invoice " + invoiceNumber,
-                invoice.getId(), lines);
+        invoiceRepository.saveAndFlush(invoice);
+        postIfAbsent("supplier-invoice:" + invoice.getId(), "Supplier invoice " + invoice.getInvoiceNumber(),
+                invoice.getId(), invoice.postingLines(receivedValue));
         return invoice;
+    }
+
+    /** Where each purchase order stands in Finance: its invoice, the invoice status and what is still owed. */
+    @Transactional(readOnly = true)
+    List<SupplierInvoice> orderInvoices() {
+        return invoiceRepository.findByPurchaseOrderIdIsNotNullAndStatusNot(SupplierInvoice.InvoiceStatus.CANCELLED);
     }
 
     @Transactional
@@ -80,9 +110,11 @@ class FinanceService {
         }
         SupplierInvoice invoice = invoiceRepository.findById(invoiceId)
                 .orElseThrow(() -> new IllegalArgumentException("Supplier invoice not found: " + invoiceId));
+        SupplierPayment payment = SupplierPayment.create(paymentReference, invoiceId, amount, paymentMethod, paidDate);
         invoice.recordPayment(amount);
-        paymentRepository.save(SupplierPayment.create(paymentReference, invoiceId, amount, paymentMethod, paidDate));
-        AccountCode source = "CASH".equalsIgnoreCase(paymentMethod) ? AccountCode.CASH_ON_HAND : AccountCode.BANK;
+        paymentRepository.save(payment);
+        // A transfer and a cheque leave the bank account; cash is handed over from the store's cash on hand.
+        AccountCode source = payment.isCash() ? AccountCode.CASH_ON_HAND : AccountCode.BANK;
         postIfAbsent("supplier-payment:" + paymentReference, "Payment for supplier invoice " + invoice.getInvoiceNumber(),
                 invoiceId, List.of(JournalLine.debit(AccountCode.ACCOUNTS_PAYABLE, amount, "Reduce supplier payable"),
                         JournalLine.credit(source, amount, "Supplier payment")));

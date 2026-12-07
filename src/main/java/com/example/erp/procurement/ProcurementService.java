@@ -72,6 +72,18 @@ class ProcurementService {
         publishAndClear(order);
     }
 
+    /** Asks for the order to be e-mailed to the supplier again; the e-mail is sent in the background. */
+    @Transactional
+    public void resendOrderToSupplier(UUID purchaseOrderId) {
+        PurchaseOrder order = purchaseOrderRepository.findById(purchaseOrderId)
+                .orElseThrow(() -> new IllegalArgumentException("Purchase order not found: " + purchaseOrderId));
+
+        order.resendToSupplier();
+
+        purchaseOrderRepository.save(order);
+        publishAndClear(order);
+    }
+
     @Transactional
     public void cancelOrder(UUID purchaseOrderId) {
         PurchaseOrder order = purchaseOrderRepository.findById(purchaseOrderId)

@@ -44,6 +44,21 @@ public class PurchaseOrder {
     @Column(name = "placed_at", nullable = false)
     private Instant placedAt;
 
+    /** When the order was last asked to be e-mailed to the supplier (placing it, or a re-send). Null: never. */
+    @Column(name = "supplier_email_requested_at")
+    private Instant supplierEmailRequestedAt;
+
+    /** When the last request was handed to the mail server. */
+    @Column(name = "supplier_emailed_at")
+    private Instant supplierEmailedAt;
+
+    @Column(name = "supplier_email_to", length = 255)
+    private String supplierEmailTo;
+
+    /** Why the last request was not sent; null when it was sent or is still pending. */
+    @Column(name = "supplier_email_error", length = 500)
+    private String supplierEmailError;
+
     @Transient
     private final List<DomainEvent> domainEvents = new ArrayList<>();
 
@@ -67,7 +82,10 @@ public class PurchaseOrder {
         lines.add(PurchaseOrderLine.of(productId, quantity, unitCost));
     }
 
-    /** Envoie la commande au fournisseur — fige les lignes, publie l'événement. */
+    /**
+     * Envoie la commande au fournisseur — fige les lignes, publie l'événement, et demande l'envoi du bon de
+     * commande par e-mail (fait en arrière-plan par {@link PurchaseOrderEmailListener}).
+     */
     public void place() {
         requireStatus(PurchaseOrderStatus.DRAFT);
         if (lines.isEmpty()) {
@@ -75,6 +93,66 @@ public class PurchaseOrder {
         }
         this.status = PurchaseOrderStatus.PLACED;
         domainEvents.add(PurchaseOrderPlaced.of(id, supplierId, lineSnapshots()));
+        requestSupplierEmail();
+    }
+
+    /** Asks for the order to be e-mailed to the supplier again (e.g. after fixing the supplier's address). */
+    public void resendToSupplier() {
+        if (status != PurchaseOrderStatus.PLACED) {
+            throw new IllegalStateException(
+                    "Seule une commande passée (en attente de livraison) peut être renvoyée au fournisseur.");
+        }
+        if (supplierEmailStatus() == SupplierEmailStatus.PENDING) {
+            throw new IllegalStateException("L'envoi de cette commande au fournisseur est déjà en cours.");
+        }
+        requestSupplierEmail();
+    }
+
+    /** Where the e-mail to the supplier stands, or null when it was never requested (draft orders). */
+    public SupplierEmailStatus supplierEmailStatus() {
+        if (supplierEmailRequestedAt == null) return null;
+        if (supplierEmailError != null) return SupplierEmailStatus.NOT_SENT;
+        if (supplierEmailedAt != null && !supplierEmailedAt.isBefore(supplierEmailRequestedAt)) {
+            return SupplierEmailStatus.SENT;
+        }
+        return SupplierEmailStatus.PENDING;
+    }
+
+    /**
+     * True when the e-mail request made at {@code requestedAt} still has to be sent: it is the latest request and it
+     * has not been sent or refused yet. A retried or superseded event therefore sends nothing.
+     */
+    boolean awaitsSupplierEmail(Instant requestedAt) {
+        return requestedAt.equals(supplierEmailRequestedAt) && supplierEmailStatus() == SupplierEmailStatus.PENDING;
+    }
+
+    void recordSupplierEmailSent(String to, Instant at) {
+        supplierEmailedAt = at;
+        supplierEmailTo = to;
+        supplierEmailError = null;
+    }
+
+    void recordSupplierEmailNotSent(String to, String reason) {
+        supplierEmailTo = to;
+        supplierEmailError = reason.length() > 500 ? reason.substring(0, 500) : reason;
+    }
+
+    private void requestSupplierEmail() {
+        // Microsecond precision: the time is stored in PostgreSQL and must compare equal when the event comes back.
+        Instant requestedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        supplierEmailRequestedAt = requestedAt;
+        supplierEmailError = null;
+        domainEvents.add(PurchaseOrderEmailRequested.of(id, requestedAt));
+    }
+
+    /**
+     * Quantity × unit cost of every line, rounded to the millime (TND has three decimals). Finance books this amount
+     * at receipt and clears exactly the same amount when the supplier invoice arrives.
+     */
+    public Money totalCost() {
+        return Money.of(lines.stream()
+                .map(l -> l.getUnitCost().amount().multiply(l.getQuantity().value()))
+                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add));
     }
 
     /** Cancels an order that has not been received yet. */
@@ -154,7 +232,28 @@ public class PurchaseOrder {
         return placedAt;
     }
 
+    public Instant getSupplierEmailedAt() {
+        return supplierEmailedAt;
+    }
+
+    public Instant getSupplierEmailRequestedAt() {
+        return supplierEmailRequestedAt;
+    }
+
+    public String getSupplierEmailTo() {
+        return supplierEmailTo;
+    }
+
+    public String getSupplierEmailError() {
+        return supplierEmailError;
+    }
+
     public enum PurchaseOrderStatus {
         DRAFT, PLACED, RECEIVED, CANCELLED
+    }
+
+    /** Where the e-mail sending a placed purchase order to its supplier stands. */
+    public enum SupplierEmailStatus {
+        PENDING, SENT, NOT_SENT
     }
 }

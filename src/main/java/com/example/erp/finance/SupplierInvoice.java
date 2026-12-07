@@ -75,8 +75,44 @@ public class SupplierInvoice {
                 issueDate, dueDate);
     }
 
+    /**
+     * The accounting entry for receiving the invoice: what we owe becomes a supplier payable.
+     * <ul>
+     * <li>Linked to a receipt ({@code receivedValue} not null): it clears exactly what the receipt put in "goods
+     * received not invoiced", so that account returns to zero; any difference between the invoice and the receipt is
+     * a purchase price variance.</li>
+     * <li>Not linked: nothing was received into stock, so the net amount is an expense.</li>
+     * </ul>
+     */
+    java.util.List<JournalLine> postingLines(Money receivedValue) {
+        java.util.List<JournalLine> lines = new java.util.ArrayList<>();
+        if (receivedValue == null) {
+            lines.add(JournalLine.debit(AccountCode.PURCHASE_EXPENSES, subtotal, "Invoice net amount (not stocked)"));
+        } else {
+            if (!receivedValue.isZero()) {
+                lines.add(JournalLine.debit(AccountCode.GOODS_RECEIVED_NOT_INVOICED, receivedValue, "Clear goods received"));
+            }
+            Money variance = subtotal.subtract(receivedValue);
+            if (variance.amount().signum() > 0) {
+                lines.add(JournalLine.debit(AccountCode.PURCHASE_PRICE_VARIANCE, variance, "Invoiced above received value"));
+            } else if (variance.amount().signum() < 0) {
+                lines.add(JournalLine.credit(AccountCode.PURCHASE_PRICE_VARIANCE, Money.zero().subtract(variance),
+                        "Invoiced below received value"));
+            }
+        }
+        if (!taxAmount.isZero()) lines.add(JournalLine.debit(AccountCode.INPUT_VAT, taxAmount, "Input VAT"));
+        lines.add(JournalLine.credit(AccountCode.ACCOUNTS_PAYABLE, total, "Supplier payable"));
+        return lines;
+    }
+
+    public Money outstanding() {
+        return total.subtract(paidAmount);
+    }
+
     public void recordPayment(Money amount) {
-        if (status == InvoiceStatus.CANCELLED) throw new IllegalStateException("Cancelled invoices cannot be paid");
+        if (status == InvoiceStatus.CANCELLED || status == InvoiceStatus.PAID) {
+            throw new IllegalStateException("Invoice cannot accept more payments.");
+        }
         if (amount.isNegative() || amount.isGreaterThan(total.subtract(paidAmount))) {
             throw new IllegalArgumentException("Payment exceeds the outstanding invoice balance");
         }

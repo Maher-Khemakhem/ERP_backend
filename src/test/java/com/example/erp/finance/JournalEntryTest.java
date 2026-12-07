@@ -40,7 +40,8 @@ class JournalEntryTest {
                 JournalLine.credit(AccountCode.SALES_REVENUE, Money.of(1), "Sale")));
         when(repository.findByEventKey("sale:1")).thenReturn(java.util.Optional.of(existing));
 
-        FinanceService service = new FinanceService(repository, invoices, payments);
+        FinanceService service = new FinanceService(repository, invoices, payments,
+                mock(com.example.erp.procurement.PurchaseOrderLookup.class));
         assertThat(service.postIfAbsent("sale:1", "Sale", existing.getReferenceId(), existing.getLines()))
                 .isSameAs(existing);
         verify(repository, never()).save(any());

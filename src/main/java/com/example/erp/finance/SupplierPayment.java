@@ -39,13 +39,32 @@ public class SupplierPayment {
                                   String paymentMethod, LocalDate paidDate) {
         if (paymentReference == null || paymentReference.isBlank()) throw new IllegalArgumentException("paymentReference is required");
         if (amount.isNegative() || amount.isZero()) throw new IllegalArgumentException("Payment must be positive");
-        String normalizedMethod = paymentMethod == null || paymentMethod.isBlank() ? "BANK" : paymentMethod.trim().toUpperCase();
-        if (!normalizedMethod.equals("BANK") && !normalizedMethod.equals("CASH")) {
-            throw new IllegalArgumentException("Payment method must be BANK or CASH");
+        String normalizedMethod = normalizeMethod(paymentMethod);
+        if (normalizedMethod == null) {
+            throw new IllegalArgumentException("Payment method must be BANK (transfer), CHECK or CASH.");
         }
         return new SupplierPayment(paymentReference.trim(), invoiceId, amount,
                 normalizedMethod,
                 paidDate);
+    }
+
+    /**
+     * How a supplier is paid, in its stored form: BANK (transfer) and CHECK leave the bank account, CASH is handed over
+     * from the store's cash on hand. BANK_TRANSFER and TRANSFER are accepted for BANK, CHEQUE for CHECK. Returns null
+     * when the method is not one of them.
+     */
+    static String normalizeMethod(String method) {
+        if (method == null) return null;
+        return switch (method.trim().toUpperCase()) {
+            case "BANK", "BANK_TRANSFER", "TRANSFER" -> "BANK";
+            case "CHECK", "CHEQUE" -> "CHECK";
+            case "CASH" -> "CASH";
+            default -> null;
+        };
+    }
+
+    boolean isCash() {
+        return "CASH".equals(paymentMethod);
     }
 
     public UUID getId() { return id; }

@@ -68,9 +68,21 @@ class PurchaseOrderController {
                                 String unitType, String unitCost) {
     }
 
+    /** The e-mail sending the order to its supplier: PENDING, SENT or NOT_SENT (with the reason). */
+    public record SupplierEmailView(String status, String to, String sentAt, String error) {
+        static SupplierEmailView from(PurchaseOrder o) {
+            PurchaseOrder.SupplierEmailStatus status = o.supplierEmailStatus();
+            if (status == null) return null;
+            return new SupplierEmailView(status.name(), o.getSupplierEmailTo(),
+                    status == PurchaseOrder.SupplierEmailStatus.SENT ? o.getSupplierEmailedAt().toString() : null,
+                    o.getSupplierEmailError());
+        }
+    }
+
     public record OrderView(UUID id, UUID supplierId, String supplierName, String status,
                             List<OrderLineView> lines, String totalCost,
-                            String createdAt, String placedAt, String receivedAt) {
+                            String createdAt, String placedAt, String receivedAt,
+                            SupplierEmailView supplierEmail) {
         static OrderView from(PurchaseOrder o, SupplierRepository supplierRepo) {
             String supplierName = supplierRepo.findById(o.getSupplierId())
                     .map(Supplier::getName)
@@ -83,13 +95,11 @@ class PurchaseOrderController {
                             l.getUnitCost().amount().toPlainString()))
                     .toList()
                     : List.of();
-            BigDecimal total = o.getLines().stream()
-                    .map(l -> l.getUnitCost().amount().multiply(l.getQuantity().value()))
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
             return new OrderView(
                     o.getId(), o.getSupplierId(), supplierName,
-                    o.getStatus().name(), lineViews, total.toPlainString(),
-                    null, o.getPlacedAt() != null ? o.getPlacedAt().toString() : null, null);
+                    o.getStatus().name(), lineViews, o.totalCost().amount().toPlainString(),
+                    null, o.getPlacedAt() != null ? o.getPlacedAt().toString() : null, null,
+                    SupplierEmailView.from(o));
         }
     }
 
@@ -126,6 +136,13 @@ class PurchaseOrderController {
         return ResponseEntity.ok(Map.of("id", id));
     }
 
+    /** E-mails the order to the supplier again (after fixing the supplier's address, for example). */
+    @PostMapping("/{id}/send-email")
+    public ResponseEntity<Map<String, UUID>> sendEmail(@PathVariable UUID id) {
+        procurementService.resendOrderToSupplier(id);
+        return ResponseEntity.ok(Map.of("id", id));
+    }
+
     @PostMapping("/{id}/cancel")
     public ResponseEntity<Map<String, UUID>> cancel(@PathVariable UUID id) {
         procurementService.cancelOrder(id);
@@ -137,7 +154,7 @@ class PurchaseOrderController {
                                                      @Valid @RequestBody ReceiveOrderRequest request) {
         List<ProcurementService.ReceiptInput> lines = request.lines().stream()
                 .map(line -> new ProcurementService.ReceiptInput(
-                        line.purchaseOrderLineId(), toQuantity(line.quantityValue(), line.unitType()),
+                        line.purchaseOrderLineId(), Quantity.exact(line.quantityValue(), line.unitType()),
                         line.lotNumber(), line.expiryDate(), line.receivedDate(), line.supplierReference()))
                 .toList();
         procurementService.receiveGoods(id, lines);

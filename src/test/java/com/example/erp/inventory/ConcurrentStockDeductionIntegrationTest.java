@@ -1,9 +1,9 @@
 package com.example.erp.inventory;
 
 import com.example.erp.auth.AuthService;
-import com.example.erp.ecommerce.OnlineOrder;
-import com.example.erp.ecommerce.OnlineOrderStatus;
 import com.example.erp.ecommerce.StorefrontOrderService;
+import com.example.erp.ecommerce.order.OnlineOrder;
+import com.example.erp.ecommerce.order.OnlineOrderStatus;
 import com.example.erp.pos.PosService;
 import com.example.erp.pos.PosTransaction;
 import com.example.erp.pos.PosTransactionRepository;
